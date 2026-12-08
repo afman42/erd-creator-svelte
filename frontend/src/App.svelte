@@ -600,7 +600,6 @@ function onKey(ev) {
 		onwheel={onWheel}
 		onpointerdown={startPan}
 		ondblclick={onDbl}
-		style="touch-action: pan-x pan-y pinch-zoom"
 	>
 		<!-- Inline style= here is a Svelte-compiled el.style.setProperty() call,
 		     not a parsed `style` attribute: the CSP is style-src 'self' with
@@ -774,6 +773,10 @@ function onKey(ev) {
 		position: relative;
 		flex: 1;
 		overflow: auto;
+		/* Touch keeps native pan; set here, not as a style attribute: the
+		   CSP's style-src 'self' (no unsafe-inline) blocks a static style
+		   attribute set at runtime, so the property silently never applied. */
+		touch-action: pan-x pan-y pinch-zoom;
 		background: radial-gradient(var(--color-dot) 1px, transparent 1px);
 		background-size: 20px 20px;
 		min-height: 300px;
