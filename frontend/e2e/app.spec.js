@@ -1359,6 +1359,30 @@ test("exported PNG actually paints the edge line and its labels", async ({
 	}
 });
 
+// The exported plate must match the theme. Hardcoding the dark film ink left a
+// light-theme export as light cards with WHITE label haloes on a dark plate —
+// the halo read as a white box around every cardinality label.
+test("exported PNG background follows the theme", async ({ page }) => {
+	await page.goto("/");
+	await page.getByTestId("theme-toggle").click(); // dark → light
+	const { buf } = await downloadBytes(page, "Export PNG");
+	const bg = await page.evaluate(async (b64) => {
+		const img = new Image();
+		img.src = `data:image/png;base64,${b64}`;
+		await img.decode();
+		const c = document.createElement("canvas");
+		c.width = img.naturalWidth;
+		c.height = img.naturalHeight;
+		const ctx = c.getContext("2d");
+		ctx.drawImage(img, 0, 0);
+		// the corner is pure padding — background, never content
+		const d = ctx.getImageData(2, 2, 1, 1).data;
+		return d[0] + d[1] + d[2];
+	}, buf.toString("base64"));
+	// #ffffff → 765; the old fixed #0d141b → 60
+	expect(bg).toBeGreaterThan(600);
+});
+
 test("Export SVG of a saved file uses the .svg name", async ({ page }) => {
 	await page.goto("/");
 	await newFile(page, "vector");

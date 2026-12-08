@@ -17,7 +17,28 @@
 import { diagramBounds } from "./geometry.js";
 
 const PAD = 40;
-const BG = "#0d141b"; // = --color-bg (film ink); export canvas must match the theme
+// --color-bg (film ink) in the DARK theme, used only when the live value cannot
+// be read (unit tests, no document). The export plate must match the theme the
+// user is in, so the real value comes from captureBg() below.
+const BG = "#0d141b";
+
+/**
+ * The live --color-bg, so the exported plate matches the current theme.
+ *
+ * Hardcoding the dark ink left a light-theme user with light cards and
+ * dark-theme label haloes (white, from LABEL_HALO_LIGHT) painted on a dark
+ * plate: the halo read as a white box around every cardinality label. Reading
+ * the custom property is one line and needs no theme plumbing.
+ *
+ * @returns {string} a CSS colour
+ */
+export function captureBg() {
+	if (typeof document === "undefined") return BG;
+	const v = getComputedStyle(document.documentElement)
+		.getPropertyValue("--color-bg")
+		.trim();
+	return v || BG;
+}
 
 // Shared stem rule for raster/vector export filenames. Exported (not private):
 // export.js's exportFilename() builds the .sql name off the same stem, so the
@@ -107,9 +128,10 @@ async function captureDataUrl(canvasEl, schema, kind) {
 	const size = captureSize(schema);
 	if (!size) throw new Error("nothing to capture");
 	const { toSvg, toBlob } = await import("html-to-image");
-	if (kind === "svg") return toSvg(captureRoot(canvasEl), captureOptions(size));
+	const opts = captureOptions(size, captureBg());
+	if (kind === "svg") return toSvg(captureRoot(canvasEl), opts);
 	const blob = await toBlob(captureRoot(canvasEl), {
-		...captureOptions(size),
+		...opts,
 		pixelRatio: 1,
 		cacheBust: false,
 	});
@@ -142,9 +164,9 @@ export function captureRoot(canvasEl) {
  * copied `scale(z)` — children sit at model coords, so export is identical
  * at 50%, 100%, 200%. Both PNG and SVG go through here; no per-path tweaks.
  */
-export function captureOptions(size) {
+export function captureOptions(size, bg = BG) {
 	return {
-		backgroundColor: BG,
+		backgroundColor: bg,
 		width: size.width,
 		height: size.height,
 		// The clone inherits `overflow: auto` from `.canvas`, which would

@@ -1001,6 +1001,7 @@ test("uniqName handles multi-digit suffixes and empty taken sets", () => {
 });
 
 import {
+	captureBg,
 	captureOptions,
 	captureRoot,
 	captureSize,
@@ -1096,6 +1097,17 @@ test("captureOptions neutralizes zoom and sizes to the diagram", () => {
 		captureOptions({ width: 360, height: 337 }).style.transform,
 		"none",
 	);
+});
+
+// The exported plate must follow the theme. Hardcoding the dark ink painted a
+// light-theme diagram (light cards, white label haloes) on a dark background.
+test("captureOptions takes the theme background, not a fixed ink", () => {
+	assert.equal(
+		captureOptions({ width: 360, height: 337 }, "#ffffff").backgroundColor,
+		"#ffffff",
+	);
+	// no document under node --test: the dark fallback keeps exports opaque
+	assert.match(captureBg(), /^#[0-9a-f]{6}$/i);
 });
 
 test("captureRoot targets the zoom layer when present", () => {
