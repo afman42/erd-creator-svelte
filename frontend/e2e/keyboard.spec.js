@@ -82,3 +82,26 @@ test("Escape inside the column dialog closes it, not the selection", async ({
 	// the selection survives: the dialog closed, the card did not get deleted
 	await expect(page.locator("section.table.selected")).toHaveCount(1);
 });
+
+test("Enter in the table name commits it and keeps the focus path usable", async ({
+	page,
+}) => {
+	await page.goto("/");
+	// The name input is not inside a <form> (the card is a drag surface, and a
+	// form there would submit on every Enter), so this pins the behaviour the
+	// form would have given: Enter commits the rename via `change`, and the
+	// field keeps its value afterwards.
+	const input = page
+		.locator("section.table")
+		.first()
+		.getByRole("textbox", { name: /Table name/ });
+	await input.fill("people");
+	await input.press("Enter");
+	await expect(input).toHaveValue("people");
+	// committed to the model: the accessible name follows, not just the DOM value
+	await expect(
+		page.locator("section.table").first().getByRole("button", {
+			name: "Select table people.",
+		}),
+	).toBeVisible();
+});

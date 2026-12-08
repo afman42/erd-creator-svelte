@@ -189,7 +189,14 @@ function cardMetricsAttachment(el) {
 		   3-column card) reserves the box so scrollbars don't thrash while
 		   skipped; real cards re-measure on reveal. */
 		content-visibility: auto;
-		contain-intrinsic-size: 280px 183px;
+		/* 280px is BOX_W; 181px is boxHeight(3) = 28 + 3*42 + 25 + 2. Split into
+		   longhands so the HEIGHT can be `auto`: a skipped card then rejoins the
+		   scroll range at the size it last rendered, which is the only value that
+		   is right for every column count. The old `280px 183px` shorthand had no
+		   auto keyword and was 2px taller than the 3-column card it claimed to
+		   describe, so the scrollbar moved the moment a card was revealed. */
+		contain-intrinsic-width: 280px;
+		contain-intrinsic-height: auto 181px;
 	}
 	section.selected {
 		border-color: var(--color-focus);

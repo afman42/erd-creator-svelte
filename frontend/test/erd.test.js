@@ -566,6 +566,19 @@ test("TableCard CSS reads the geometry.js box metrics via --card-* vars", () => 
 	assert.equal(m.row + m.cmt, ROW_H);
 });
 
+// content-visibility skips offscreen cards, so the intrinsic size is what
+// reserves their room in the scroll range. Spelled out against the geometry
+// numbers: the old shorthand said 183px for a 3-column card that boxHeight()
+// puts at 181, so every reveal nudged the scrollbar.
+test("TableCard's intrinsic size matches the geometry box", () => {
+	assert.equal(decl("section.table", "contain-intrinsic-width"), `${BOX_W}px`);
+	// `auto` is the remembered last-rendered height; the length is the fallback
+	assert.equal(
+		decl("section.table", "contain-intrinsic-height"),
+		`auto ${boxHeight(3)}px`,
+	);
+});
+
 test("boxHeight / stackStep match the real rendered card", () => {
 	// The height model, spelled out: header + columns + footer + borders.
 	assert.equal(boxHeight(0), HDR_H + ADDCOL_H + BORDER_H);
