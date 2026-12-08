@@ -174,4 +174,17 @@ let {
 			transition: none;
 		}
 	}
+	/* A coarse pointer never hovers, so the reveal above left the connect
+	   handle permanently invisible (and unclickable: pointer-events:none) on
+	   every phone and tablet. Show it always, and park it just left of the ✎
+	   button: at its desktop spot (left:0) its 44px target covered the row's
+	   select button and ate every tap meant for it. */
+	@media (pointer: coarse) {
+		.row .conn {
+			opacity: 1;
+			pointer-events: auto;
+			left: auto;
+			right: 44px;
+		}
+	}
 </style>

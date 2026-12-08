@@ -10,8 +10,8 @@
 //   exercised by the e2e lint click-to-jump test instead.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apiJson } from "../src/api.js";
-import { setDirty } from "../src/autosave.js";
+import { api, apiJson } from "../src/api.js";
+import { installFlush, setDirty } from "../src/autosave.js";
 import { newFile, openFile, promptFileName } from "../src/fileStore.js";
 import {
 	makeFlash,
@@ -150,6 +150,83 @@ test("openFile: clean store skips the save", async () => {
 		assert.match(f.calls[0].url, /b\.sql/);
 	} finally {
 		f.restore();
+		resetAutosave();
+	}
+});
+
+// ---- api(): a caller's headers must not eat the JSON content type ----
+
+test("api: opts.headers cannot drop the JSON content type", async () => {
+	// api() spread opts AFTER its own headers, so ANY caller passing headers
+	// (an If-Match, an Authorization, a trace id) sent a body with no
+	// Content-Type and the server read it as empty. apiMeta() ordered it the
+	// other way round; this pins api() to the same rule.
+	const { calls, restore } = stubFetch([{ ok: true, text: "ok" }]);
+	try {
+		await api(
+			"/api/files/x.sql",
+			"PUT",
+			{ tables: [] },
+			{
+				headers: { "If-Match": "v1" },
+			},
+		);
+		assert.equal(calls[0].opts.headers["Content-Type"], "application/json");
+		assert.equal(calls[0].opts.headers["If-Match"], "v1");
+	} finally {
+		restore();
+	}
+});
+
+test("api: a GET with no payload still sends no body", async () => {
+	const { calls, restore } = stubFetch([{ ok: true, text: "[]" }]);
+	try {
+		await api("/api/files");
+		assert.equal(calls[0].opts.body, undefined);
+		assert.equal(calls[0].opts.headers["Content-Type"], undefined);
+	} finally {
+		restore();
+	}
+});
+
+// ---- installFlush: a dirty schema asks before the tab goes away ----
+
+test("beforeunload: a dirty store asks the browser to confirm", () => {
+	const listeners = new Map();
+	const orig = globalThis.window;
+	/** @type {any} */
+	globalThis.window = {
+		addEventListener: (k, fn) => listeners.set(k, fn),
+	};
+	const origDestroy = /** @type {any} */ (globalThis).window
+		.removeEventListener;
+	try {
+		resetAutosave();
+		installFlush(() => {});
+		setDirty(true);
+		/** @type {any} */
+		const ev = { defaultPrevented: false, returnValue: "" };
+		ev.preventDefault = () => {
+			ev.defaultPrevented = true;
+		};
+		/** @type {any} */ (listeners.get("beforeunload"))(ev);
+		assert.equal(ev.defaultPrevented, true);
+		assert.equal(ev.returnValue, "");
+
+		// a clean schema must close without a prompt
+		setDirty(false);
+		/** @type {any} */
+		const clean = { defaultPrevented: false, returnValue: "keep" };
+		clean.preventDefault = () => {
+			clean.defaultPrevented = true;
+		};
+		/** @type {any} */ (listeners.get("beforeunload"))(clean);
+		assert.equal(clean.defaultPrevented, false);
+		assert.equal(clean.returnValue, "keep");
+	} finally {
+		if (orig === undefined) delete (/** @type {any} */ (globalThis).window);
+		else globalThis.window = orig;
+		void origDestroy;
 		resetAutosave();
 	}
 });

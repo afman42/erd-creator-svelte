@@ -322,3 +322,24 @@ func TestDisplayURL(t *testing.T) {
 		}
 	}
 }
+
+// TestIsLoopbackHost: the startup warning is only honest if this predicate is.
+// An empty -host is a wildcard bind, not "the default".
+func TestIsLoopbackHost(t *testing.T) {
+	cases := map[string]bool{
+		"":            false,
+		"0.0.0.0":     false,
+		"::":          false,
+		"192.168.1.5": false,
+		"10.0.0.1":    false,
+		"127.0.0.1":   true,
+		"127.0.0.5":   true,
+		"::1":         true,
+		"localhost":   true,
+	}
+	for host, want := range cases {
+		if got := isLoopbackHost(host); got != want {
+			t.Errorf("isLoopbackHost(%q) = %v, want %v", host, got, want)
+		}
+	}
+}

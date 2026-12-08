@@ -1773,3 +1773,32 @@ test("double-click empty canvas adds a table", async ({ page }) => {
 	await page.locator(".canvas").dblclick({ position: { x: 500, y: 400 } });
 	await expect(page.locator(".tname")).toHaveCount(2);
 });
+
+test("renaming a composite index keeps the focus in the field", async ({
+	page,
+}) => {
+	// The index rows used to be keyed by their own name, so committing a rename
+	// changed the key, Svelte recreated the row and focus fell to <body> — a
+	// keyboard user lost the field they were typing in.
+	await page.goto("/");
+	// a composite index needs two columns; the starter table has one
+	await page.getByRole("button", { name: "+ column" }).first().click();
+	await page
+		.getByRole("button", { name: /composite indexes for/ })
+		.first()
+		.click();
+	const dlg = page.locator("dialog.idxedit");
+	await expect(dlg).toBeVisible();
+
+	const picks = dlg.locator(".picks label");
+	await picks.nth(0).click();
+	await picks.nth(1).click();
+	await dlg.locator(".mkix").click();
+	await expect(dlg.locator("[data-testid=index-row]")).toHaveCount(1);
+
+	const name = dlg.locator(".ixname").first();
+	await name.fill("ix_custom");
+	await name.press("Enter");
+	await expect(name).toBeFocused();
+	await expect(name).toHaveValue("ix_custom");
+});

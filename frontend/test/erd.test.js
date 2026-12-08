@@ -566,6 +566,18 @@ test("TableCard CSS reads the geometry.js box metrics via --card-* vars", () => 
 	assert.equal(m.row + m.cmt, ROW_H);
 });
 
+// The connect handle is revealed on hover/focus-within only, which a phone
+// never fires: without a coarse-pointer rule it is permanently invisible and
+// pointer-events:none, so drag-to-connect silently did not exist on touch.
+test("ColumnRow keeps the connect handle reachable on a coarse pointer", () => {
+	const m = rowStyle.match(
+		/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\t\}/,
+	);
+	assert.ok(m, "ColumnRow.svelte has no @media (pointer: coarse) block");
+	assert.match(m[1], /\.conn\s*\{[^}]*opacity:\s*1/);
+	assert.match(m[1], /\.conn\s*\{[^}]*pointer-events:\s*auto/);
+});
+
 // content-visibility skips offscreen cards, so the intrinsic size is what
 // reserves their room in the scroll range. Spelled out against the geometry
 // numbers: the old shorthand said 183px for a 3-column card that boxHeight()

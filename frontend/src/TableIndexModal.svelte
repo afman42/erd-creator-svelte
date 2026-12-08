@@ -91,7 +91,12 @@ function shownName(ix) {
 		<p class="none">No composite indexes. Pick two or more columns below.</p>
 	{/if}
 
-	{#each indexes as ix (ix.name ?? ix.cols.join(","))}
+	<!-- Keyed by POSITION, not by name: the name field below writes ix.name on
+	     change, and an {#each} keyed by name would recreate the row the moment
+	     the name changed — dropping focus to <body> mid-edit for a keyboard
+	     user. The rows hold no per-row state (the new-index draft lives
+	     outside), so position is the honest identity here. -->
+	{#each indexes as ix, i (i)}
 		<div class="ix" data-testid="index-row">
 			<label class="fld">
 				<span>Name</span>

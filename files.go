@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -49,7 +50,33 @@ func fileVersion(full string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(`"%x-%x"`, fi.ModTime().UnixNano(), fi.Size()), nil
+	return fmt.Sprintf(`"%x-%x-%x"`, fi.ModTime().UnixNano(), fi.Size(), saveCount(full)), nil
+}
+
+// saveCount is how many saves this process performed for a path. mtime+size
+// alone is not a version: two writes inside the filesystem timestamp
+// granularity with equal length (a coarse /tmp, or two tabs saving in the same
+// millisecond) produce the SAME tag, which would let a stale save pass the
+// If-Match check — the lost update this token exists to stop. The counter is a
+// tiebreaker for this process only; the file on disk stays the whole state, so
+// after a restart or an external edit mtime+size still yields a usable tag.
+var saveCounts = struct {
+	sync.Mutex
+	m map[string]uint64
+}{m: map[string]uint64{}}
+
+func saveCount(full string) uint64 {
+	saveCounts.Lock()
+	defer saveCounts.Unlock()
+	return saveCounts.m[full]
+}
+
+// bumpSave records a completed write, so the version it publishes differs from
+// the one it replaced even when mtime and size came out identical.
+func bumpSave(full string) {
+	saveCounts.Lock()
+	saveCounts.m[full]++
+	saveCounts.Unlock()
 }
 
 // setVersion publishes the current version as the response ETag. Best-effort: a
@@ -552,6 +579,7 @@ func saveFile(w http.ResponseWriter, dir, full, name string, r *http.Request) {
 	}
 	// The version this save produced, so the client's next save is conditioned
 	// on it instead of on the one it read.
+	bumpSave(full)
 	setVersion(w, full)
 	w.WriteHeader(http.StatusNoContent)
 }

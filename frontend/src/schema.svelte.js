@@ -712,10 +712,11 @@ export function addIndex(t, cols) {
  * @param {Index} ix
  */
 export function rmIndex(t, ix) {
-	snap();
 	const list = ensureIndexes(t);
 	const i = list.indexOf(ix);
-	if (i >= 0) list.splice(i, 1);
+	if (i < 0) return; // not ours: no dead undo entry (moveColumn guards the same way)
+	snap();
+	list.splice(i, 1);
 }
 
 // setIndexName sets an explicit name. Empty clears it back to the derived

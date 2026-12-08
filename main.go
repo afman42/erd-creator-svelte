@@ -99,8 +99,8 @@ func main() {
 		os.Exit(1)
 	}
 	slog.Info("erd-creator started", "url", displayURL(ln.Addr()), "dir", *dir)
-	if *host == "" || *host == "0.0.0.0" || *host == "::" {
-		slog.Warn("listening on all interfaces with no authentication; restrict -host to loopback on untrusted networks", "host", *host)
+	if !isLoopbackHost(*host) {
+		slog.Warn("listening beyond loopback: no auth, no TLS, no rate limit; restrict -host on untrusted networks", "host", *host)
 	}
 	srv := newServer(h)
 
@@ -144,6 +144,20 @@ func listenAddr(host string, port int) (string, error) {
 		return "", fmt.Errorf("invalid port %d: want 0-65535", port)
 	}
 	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
+// isLoopbackHost reports whether a bind host stays on this machine. The empty
+// string is a wildcard bind (net.Listen listens on every interface), so it is
+// NOT loopback despite naming no address.
+func isLoopbackHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // displayURL renders a bound address for the startup log. A wildcard bind is

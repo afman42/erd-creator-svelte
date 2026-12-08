@@ -145,5 +145,15 @@ export async function flushCurrent({ store, saveCurrent }) {
  */
 export function installFlush(flushFn) {
 	window.addEventListener("pagehide", () => void flushFn());
-	window.addEventListener("beforeunload", () => void flushFn());
+	// A dirty schema must not close silently: the debounced save waits
+	// SAVE_DEBOUNCE_MS and the unload flush is best-effort, so without this the
+	// last edits vanish with no prompt at all. The browser only shows its
+	// "leave site?" dialog when returnValue is set, and only while dirty.
+	window.addEventListener("beforeunload", (e) => {
+		if (isDirty()) {
+			e.preventDefault();
+			e.returnValue = "";
+		}
+		void flushFn();
+	});
 }

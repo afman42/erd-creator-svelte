@@ -7,15 +7,21 @@ export function errMsg(e) {
 
 // POST/PUT/GET JSON; throws Error(await res.text()) on !ok.
 export async function api(path, method = "GET", payload, opts = {}) {
+	const hasBody = payload !== undefined;
+	// headers is composed LAST so a caller's opts.headers cannot silently drop
+	// the JSON content type: spreading opts after headers put opts.headers in
+	// front of Content-Type, and the server then read an empty body (415/400
+	// from a request that looked correct). apiMeta() always ordered it this
+	// way; api() was the one that forgot.
+	const headers = {
+		...(hasBody ? { "Content-Type": "application/json" } : {}),
+		...(opts.headers ?? {}),
+	};
 	const res = await fetch(path, {
 		method,
-		...(payload !== undefined
-			? {
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(payload),
-				}
-			: {}),
+		...(hasBody ? { body: JSON.stringify(payload) } : {}),
 		...opts,
+		headers,
 	});
 	if (!res.ok) throw new Error(await res.text());
 	const ct = res.headers?.get?.("content-type") ?? "";
