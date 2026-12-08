@@ -40,6 +40,20 @@ export function stubFetch(responses = []) {
 		const r = responses.shift() ?? { ok: true, json: [], text: "" };
 		return {
 			ok: r.ok,
+			status: r.status ?? (r.ok ? 200 : 500),
+			// header lookup stands in for Response.headers so apiMeta can read
+			// ETag/content-type from a stub (lowercased, like the real thing)
+			headers: {
+				get: (k) => {
+					const key = String(k).toLowerCase();
+					if (r.headers?.[key]) return r.headers[key];
+					// apiMeta picks json vs text by content-type, like the real
+					// server: derive the default from the stub's own shape.
+					if (key === "content-type")
+						return r.json !== undefined ? "application/json" : "text/plain";
+					return null;
+				},
+			},
 			text: async () => r.text ?? "",
 			json: async () => r.json ?? [],
 		};

@@ -2,7 +2,7 @@
 // Extracted from schema.svelte.js to shrink God object (~590→~470).
 // All functions take `store` as first param (DI) to avoid circular import of the $state store.
 
-import { api, apiJson, errMsg, fail, resolveFileName } from "./api.js";
+import { api, apiJson, apiMeta, errMsg, fail, resolveFileName } from "./api.js";
 import {
 	clearTimers as clearAutosaveTimers,
 	editGeneration,
@@ -32,7 +32,9 @@ export async function refreshFiles(store) {
 	try {
 		store.files = await apiJson("/api/files");
 	} catch {
-		store.files = [];
+		// Keep the previous list: an empty one would read as "all my schemas are
+		// gone" when the only failure was this one request. The next successful
+		// refresh corrects it.
 	}
 }
 
@@ -53,19 +55,37 @@ export async function saveCurrent(store, flash, silent = false) {
 	// its flush, dropping them).
 	const gen = editGeneration();
 	try {
-		await api(
+		// If-Match makes the write conditional on the version this tab read. A
+		// second tab (or another editor) that saved first makes this one a 409
+		// instead of silently reinstating the older schema over it.
+		const { etag } = await apiMeta(
 			`/api/files/${encodeURIComponent(store.currentFile)}`,
 			"PUT",
 			store.schema,
-			{ keepalive: true },
+			{
+				keepalive: true,
+				...(store.fileVersion
+					? { headers: { "If-Match": store.fileVersion } }
+					: {}),
+			},
 		);
+		if (etag) store.fileVersion = etag;
 		if (gen === editGeneration()) {
 			setDirtyBoth(store, false);
 		}
 		if (!silent) flash(`saved ${store.currentFile}`);
 	} catch (e) {
-		if (!silent) {
-			flash(`save failed: ${errMsg(e)}`, "err");
+		const msg = errMsg(e);
+		// A conflict is never silent: autosave suppresses its own toasts, but
+		// this one means the edit is not on disk and will not be, so the user
+		// has to know even mid-typing.
+		if (msg.includes("changed on disk")) {
+			flash(
+				`not saved: ${store.currentFile} changed elsewhere — reopen it to keep both`,
+				"err",
+			);
+		} else if (!silent) {
+			flash(`save failed: ${msg}`, "err");
 		}
 	}
 }
@@ -136,7 +156,9 @@ export async function openFile(store, name, flash) {
 	if (!name) return;
 	await flushCurrent(store, flash);
 	try {
-		const loaded = await apiJson(`/api/files/${encodeURIComponent(name)}`);
+		const { value: loaded, etag } = await apiMeta(
+			`/api/files/${encodeURIComponent(name)}`,
+		);
 		// Load event BEFORE the schema swap: arms the echo-drop + clears
 		// pending timers/dirty, so the App $effect firing on the swap below
 		// schedules nothing.
@@ -146,6 +168,9 @@ export async function openFile(store, name, flash) {
 		store.schema = adoptIds(loaded);
 		layout(store.schema);
 		store.currentFile = name;
+		// The version just read: the next save is conditioned on it, so a
+		// concurrent writer is reported instead of overwritten.
+		store.fileVersion = etag;
 		store.error = "";
 		setDirtyBoth(store, false); // reactive mirror (Toolbar indicator)
 		resetUndo(store);
@@ -172,6 +197,9 @@ export async function newFile(store, flash) {
 	store.schema = newSchema(store.schema.dialect, [newTable("users")]);
 	layout(store.schema);
 	store.currentFile = name;
+	// A brand-new file has no stored version to match: the token belonged to the
+	// previous file and would fail the precondition as a false conflict.
+	store.fileVersion = "";
 	resetUndo(store);
 	await saveCurrent(store, flash);
 	await refreshFiles(store);
@@ -195,6 +223,7 @@ export async function deleteFile(store, flash) {
 		return;
 	}
 	store.currentFile = "";
+	store.fileVersion = "";
 	resetUndo(store);
 	flash(`deleted ${name}`);
 	await refreshFiles(store);

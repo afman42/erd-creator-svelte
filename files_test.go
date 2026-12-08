@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -627,5 +628,80 @@ func TestFileOpSymlinkTargetRefused(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%s to symlink: %d %s", op, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// TestSaveConditionalOnVersion pins the concurrency contract: a save carrying
+// the version it read is refused once another writer has replaced that version.
+// Without the check both saves succeed and the second silently reinstates a
+// schema the first had already changed — the file is the whole model here, so
+// that is data loss with no signal (observed before the fix: two PUTs of a stale
+// body both returned 204 and the disk held the stale one).
+func TestSaveConditionalOnVersion(t *testing.T) {
+	dir := t.TempDir()
+	h := handleFiles(dir)
+
+	// tab A creates the file and reads it back, keeping the ETag.
+	if rec := do(t, h, "PUT", "/api/files/a.sql", jsonBody(sampleSchema())); rec.Code != 204 {
+		t.Fatalf("first save: %d %s", rec.Code, rec.Body)
+	}
+	rec := do(t, h, "GET", "/api/files/a.sql", nil)
+	readVersion := rec.Header().Get("ETag")
+	if readVersion == "" {
+		t.Fatal("open returned no ETag; a client cannot condition its save")
+	}
+
+	// tab B writes a different schema (its own read happened after A's).
+	other := sampleSchema()
+	other.Tables[0].Name = "renamed_users"
+	if rec := do(t, h, "PUT", "/api/files/a.sql", jsonBody(other)); rec.Code != 204 {
+		t.Fatalf("second save: %d %s", rec.Code, rec.Body)
+	}
+
+	// tab A now saves on the version it read — stale, so it must be refused.
+	req := httptest.NewRequest("PUT", "/api/files/a.sql", jsonBody(sampleSchema()))
+	req.Header.Set("If-Match", readVersion)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale save: got %d want 409 (%s)", rec.Code, rec.Body)
+	}
+	disk, err := os.ReadFile(filepath.Join(dir, "a.sql"))
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	if strings.Contains(string(disk), "`users`") {
+		t.Error("refused save still overwrote the file")
+	}
+
+	// the version B produced is current, so a save conditioned on it succeeds
+	// and a fresh one is handed back.
+	cur := do(t, h, "GET", "/api/files/a.sql", nil).Header().Get("ETag")
+	req = httptest.NewRequest("PUT", "/api/files/a.sql", jsonBody(other))
+	req.Header.Set("If-Match", cur)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 204 {
+		t.Fatalf("current save: got %d want 204 (%s)", rec.Code, rec.Body)
+	}
+	if newer := rec.Header().Get("ETag"); newer == "" || newer == cur {
+		t.Errorf("save did not publish a new ETag: %q", newer)
+	}
+
+	// no precondition stays accepted: curl and older clients still save.
+	if rec := do(t, h, "PUT", "/api/files/a.sql", jsonBody(other)); rec.Code != 204 {
+		t.Errorf("unconditional save: got %d want 204", rec.Code)
+	}
+
+	// a token for a file that disappeared is refused rather than recreating it.
+	if rec := do(t, h, "DELETE", "/api/files/a.sql", nil); rec.Code != 204 {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	req = httptest.NewRequest("PUT", "/api/files/a.sql", jsonBody(other))
+	req.Header.Set("If-Match", cur)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Errorf("save over a deleted file: got %d want 409", rec.Code)
 	}
 }

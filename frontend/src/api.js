@@ -32,6 +32,33 @@ export async function apiJson(path) {
 	return res.json();
 }
 
+// apiMeta is api() with the response ETag exposed, for the two file calls that
+// need to know which version they are looking at: open (adopt it) and save
+// (send it as If-Match, then adopt the one the write produced). Keeping it
+// separate leaves api() — used by every other call — untouched.
+export async function apiMeta(path, method = "GET", payload, opts = {}) {
+	const hasBody = payload !== undefined;
+	const headers = {
+		...(hasBody ? { "Content-Type": "application/json" } : {}),
+		...(opts.headers ?? {}),
+	};
+	const res = await fetch(path, {
+		method,
+		...(hasBody ? { body: JSON.stringify(payload) } : {}),
+		...opts,
+		headers,
+	});
+	if (!res.ok) throw new Error(await res.text());
+	const ct = res.headers?.get?.("content-type") ?? "";
+	const value =
+		res.status === 204
+			? null
+			: ct.includes("json")
+				? await res.json()
+				: await res.text();
+	return { value, etag: res.headers?.get?.("etag") ?? "" };
+}
+
 // fail flashes a prefixed error: flash(`${prefix}: ${errMsg(e)}`, "err").
 export function fail(flash, prefix, e) {
 	flash(`${prefix}: ${errMsg(e)}`, "err");

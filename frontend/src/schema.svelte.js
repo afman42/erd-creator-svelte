@@ -66,6 +66,10 @@ export const store = $state({
 	// an unsaved indicator. autosave.js owns the truth (it drives the flush
 	// gates); the mirror is kept in lockstep via setDirtyBoth() in autosave.js.
 	dirty: false,
+	// Version (ETag) of the file as last read or written by THIS tab. Sent as
+	// If-Match on save so a save built on a version another tab already
+	// replaced is refused (409) instead of silently overwriting it.
+	fileVersion: "",
 	// UI theme; NOT part of the schema, so it never enters undo snapshots or
 	// the saved file. App.svelte applies it as data-theme on <html>.
 	theme: initialTheme(),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { editGeneration, isDirty, setDirty, touch } from "../src/autosave.js";
-import { saveCurrent } from "../src/fileStore.js";
+import { openFile, saveCurrent } from "../src/fileStore.js";
 import {
 	makeFlash,
 	makeStore,
@@ -75,6 +75,7 @@ test("openFile flashes import warnings and still loads the canvas", async () => 
 		if (String(url).includes("/api/files/foreign.sql")) {
 			return {
 				ok: true,
+				headers: { get: () => "application/json" },
 				json: async () => ({
 					dialect: "mysql",
 					sqliteTypes: "native",
@@ -83,7 +84,11 @@ test("openFile flashes import warnings and still loads the canvas", async () => 
 				}),
 			};
 		}
-		return { ok: true, json: async () => [] };
+		return {
+			ok: true,
+			headers: { get: () => "application/json" },
+			json: async () => [],
+		};
 	};
 	try {
 		const store = {
@@ -196,4 +201,46 @@ test("resolveFileName strips separators and controls", async () => {
 	assert.equal(resolveFileName("ok name"), "ok name.sql");
 	assert.equal(resolveFileName("x.sql"), "x.sql");
 	assert.equal(resolveFileName(""), "");
+});
+
+test("openFile adopts the ETag and saveCurrent sends it back as If-Match", async () => {
+	const f = stubFetch([
+		{
+			ok: true,
+			json: { dialect: "mysql", tables: [] },
+			headers: { etag: '"v1"' },
+		},
+		{ ok: true, status: 204, text: "", headers: { etag: '"v2"' } },
+	]);
+	const store = makeStore({ fileVersion: "" });
+	await openFile(store, "a.sql", () => {});
+	assert.equal(store.fileVersion, '"v1"', "open did not adopt the version");
+	await saveCurrent(store, () => {}, true);
+	assert.equal(
+		f.calls[1].opts.headers["If-Match"],
+		'"v1"',
+		"save did not condition on the version it read",
+	);
+	assert.equal(store.fileVersion, '"v2"', "save did not adopt the new version");
+	f.restore();
+});
+
+test("a conflicting save is reported even when silent (autosave)", async () => {
+	const f = stubFetch([
+		{
+			ok: false,
+			status: 409,
+			text: "file changed on disk since it was opened: a.sql",
+		},
+	]);
+	const msgs = [];
+	const store = makeStore({ fileVersion: '"v1"' });
+	setDirty(true);
+	await saveCurrent(store, (m, kind) => msgs.push([m, kind]), true);
+	assert.equal(msgs.length, 1, "conflict during autosave was swallowed");
+	assert.equal(msgs[0][1], "err");
+	assert.match(msgs[0][0], /changed elsewhere/);
+	assert.equal(isDirty(), true, "conflict must leave the file dirty");
+	f.restore();
+	setDirty(false);
 });

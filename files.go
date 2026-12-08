@@ -36,6 +36,50 @@ func statCapped(full string) (tooLarge bool, err error) {
 	return fi.Size() > maxOpenFile, nil
 }
 
+// fileVersion returns an entity tag for the file's current contents. It is the
+// concurrency token a save is conditioned on: mtime+size changes on every write
+// this server performs (an atomic rename always installs a new file), so it
+// distinguishes the version a client read from a version another tab wrote.
+//
+// It is derived, not stored: the .sql file remains the only state, and a file
+// edited with another editor also gets a new tag — which is the point.
+func fileVersion(full string) (string, error) {
+	//nolint:gosec // full is storePath-resolved inside the store root, never raw user input
+	fi, err := os.Stat(full)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`"%x-%x"`, fi.ModTime().UnixNano(), fi.Size()), nil
+}
+
+// setVersion publishes the current version as the response ETag. Best-effort: a
+// stat failure only costs the client its precondition, never the reply itself.
+func setVersion(w http.ResponseWriter, full string) {
+	v, err := fileVersion(full)
+	if err != nil {
+		slog.Debug("etag unavailable", "path", full, "error", err)
+		return
+	}
+	w.Header().Set("ETag", v)
+}
+
+// versionMatches reports whether an If-Match value still names the stored file.
+// An empty If-Match means the caller sent no precondition (curl, older client)
+// and is accepted, so the check is additive: it can only refuse a stale save,
+// never a first one.
+func versionMatches(full, ifMatch string) bool {
+	if ifMatch == "" {
+		return true
+	}
+	v, err := fileVersion(full)
+	if err != nil {
+		// Absent or unreadable: the version the client holds cannot still be
+		// current, so the save is refused rather than recreating the file.
+		return false
+	}
+	return strings.TrimSpace(ifMatch) == v
+}
+
 // handleStatErr maps statCapped's outcome onto the store's response idiom: a
 // missing file is 404 ("file not found: <name>"), an oversize one is 413, and
 // any other stat error is a logged server fault. op names both the user-facing
@@ -178,7 +222,7 @@ func handleFiles(dir string) http.Handler {
 		case http.MethodGet:
 			openFile(w, full, name)
 		case http.MethodPut:
-			saveFile(w, dir, full, r)
+			saveFile(w, dir, full, name, r)
 		case http.MethodDelete:
 			// Move to .trash rather than unlink: a deleted schema is the whole
 			// model, and a mis-click or a racy overwrite currently destroys it
@@ -231,8 +275,12 @@ func handleFileOp(w http.ResponseWriter, r *http.Request, dir string, copy bool)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	op := "rename"
+	if copy {
+		op = "copy"
+	}
 	tooLarge, err := statCapped(fromFull)
-	if handleStatErr(w, fromFull, req.From, "rename", tooLarge, err) {
+	if handleStatErr(w, fromFull, req.From, op, tooLarge, err) {
 		return
 	}
 	// Resolving the target refuses a symlink escaping the store either way
@@ -394,6 +442,9 @@ func openFile(w http.ResponseWriter, full, name string) {
 	if !ok {
 		return
 	}
+	// The version this body represents, so the next save can be conditioned on
+	// it and a second tab cannot silently overwrite this one.
+	setVersion(w, full)
 	// Strict first (own files: zero-loss path), then the best-effort import
 	// fallback for foreign DDL. Either way the result is validated before it
 	// reaches the browser.
@@ -413,6 +464,12 @@ func openFile(w http.ResponseWriter, full, name string) {
 
 // saveFile writes a schema to an already-resolved path inside the store.
 //
+// A save carrying If-Match is conditional: it is refused with 409 when the file
+// on disk is no longer the version the client read. Without it, two tabs (or a
+// tab and an editor) silently overwrite each other — the file IS the model, so
+// that is the whole schema, not a draft. The header is optional so curl and the
+// first save of a new file keep working.
+//
 // The temp file is created with O_CREATE|O_EXCL so a pre-planted symlink at
 // that name cannot redirect the write: O_EXCL fails if the path exists at all,
 // including as a dangling link, and O_NOFOLLOW would only cover the last
@@ -420,10 +477,14 @@ func openFile(w http.ResponseWriter, full, name string) {
 // the save so it overwrote a file outside the store. On collision the name is
 // retried with a random suffix rather than reused, so a legitimate leftover
 // temp file does not block saving.
-func saveFile(w http.ResponseWriter, dir, full string, r *http.Request) {
+func saveFile(w http.ResponseWriter, dir, full, name string, r *http.Request) {
 	// PUT body: same 1 MiB cap as the POST endpoints, without their POST-only
 	// guard (this handler is routed on PUT by handleFiles). readCappedBody is
 	// the shared cap so the two cannot drift.
+	if !versionMatches(full, r.Header.Get("If-Match")) {
+		http.Error(w, "file changed on disk since it was opened: "+name, http.StatusConflict)
+		return
+	}
 	b, ok := readCappedBody(w, r)
 	if !ok {
 		return
@@ -489,6 +550,9 @@ func saveFile(w http.ResponseWriter, dir, full string, r *http.Request) {
 		internalFail(w, "save failed", "save rename failed", "from", tmp.Name(), "to", full, "error", err)
 		return
 	}
+	// The version this save produced, so the client's next save is conditioned
+	// on it instead of on the one it read.
+	setVersion(w, full)
 	w.WriteHeader(http.StatusNoContent)
 }
 

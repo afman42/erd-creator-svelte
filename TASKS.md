@@ -40,13 +40,13 @@ git history, not here.
       loopback — a limiter in front of one process is enough (no shared store
       needed) since this runs as a single instance.
 
-- [ ] **Dependency audit is not in CI.** `pnpm audit` is clean today and no
-      installed dependency declares an install script (verified), but nothing
-      enforces either — CI runs lint, unit, build and e2e only. Trigger: adding
-      a dependency, or cutting a release. Add `pnpm audit --audit-level=high`
-      to the frontend job and a committed script policy
-      (`pnpm.onlyBuiltDependencies`) so a future dependency cannot run an
-      install script unreviewed.
+- [x] **Dependency audit is in CI** (done 2026-12-08). The frontend job runs
+      `pnpm audit --audit-level=high` against the frozen lockfile, and it earned
+      its keep immediately: it failed on vite 8.3.0 (`GHSA-587h-7wmj-h5pm`) and
+      forced the 8.4.2 bump. Still open from the original entry: no committed
+      script policy (`pnpm.onlyBuiltDependencies`), so a new dependency can
+      still declare an install script unreviewed. Trigger: adding a dependency
+      that needs one.
 
 - [ ] **`validateOutput` is a heuristic.** It flags a `;` that is not at a line
       end and not inside quotes, which catches the injection shape the emitters
